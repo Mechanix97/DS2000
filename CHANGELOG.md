@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **OpenRGB** lighting mode: OpenRGB picks the LEDs' colours, and they still light only while you
+  are muted or deafened. **Add to OpenRGB** in the RGB tab adds the DS2000 to OpenRGB's devices;
+  close OpenRGB before pressing it.
+
 ## [0.6.1] - 2026-11-01
 
 Serial protocol 1: pairs with DS2000-Firmware 0.2.1.

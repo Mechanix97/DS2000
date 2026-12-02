@@ -47,6 +47,8 @@ impl SerialFrame for RGBConfigMessage {
                 buf.put_u8(led2.green);
                 buf.put_u8(led2.blue);
             }
+            // The device has no such mode: the coordinator sends it as Fixed in OpenRGB's colours.
+            RGBMode::OpenRgb => return Err(SerialMessageError::MalformedData),
         }
         Ok(())
     }

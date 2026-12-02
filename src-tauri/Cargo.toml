@@ -2,6 +2,7 @@
 members = [
     "src/backend/discord",
     "src/backend/serial",
+    "src/backend/openrgb",
     "src/controller",
     "src/config",
     "src/common",
@@ -44,6 +45,7 @@ dotenvy = "0.15"
 [workspace.dependencies]
 discord = { path = "src/backend/discord" }
 serial = { path = "src/backend/serial" }
+openrgb = { path = "src/backend/openrgb" }
 controller = { path = "src/controller" }
 config = { path = "src/config" }
 common = { path = "src/common" }

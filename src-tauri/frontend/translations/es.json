@@ -22,6 +22,7 @@
     "modeRainbow": "Arcoíris",
     "modeFixed": "Fijo",
     "modeBreathing": "Respiración",
+    "modeOpenRgb": "OpenRGB",
     "brightness": "Brillo",
     "speed": "Velocidad",
     "led1": "LED 1",
@@ -51,7 +52,19 @@
     },
     "openPicker": "Elegir cualquier color para {led}",
     "picker": "Selector de color de {led}",
-    "wheel": "Tono y saturación de {led}"
+    "wheel": "Tono y saturación de {led}",
+    "openrgb": {
+      "title": "OpenRGB",
+      "description": "OpenRGB elige el color de los LEDs. Se siguen encendiendo solo cuando estás silenciado o ensordecido.",
+      "add": "Agregar a OpenRGB",
+      "result": {
+        "added": "Listo. Abrí OpenRGB y el DS2000 aparece entre sus dispositivos.",
+        "alreadySet": "OpenRGB ya tiene el DS2000. Abrí OpenRGB para controlarlo.",
+        "openRgbRunning": "Cerrá OpenRGB (también desde la bandeja) y probá de nuevo.",
+        "notInstalled": "No se encontró OpenRGB. Instalalo y abrilo una vez, después probá de nuevo.",
+        "failed": "No se pudo cambiar la configuración de OpenRGB. Los logs dicen por qué."
+      }
+    }
   },
   "discord": {
     "heading": "Discord",

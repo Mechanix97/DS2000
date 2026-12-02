@@ -1099,6 +1099,42 @@ input[type="range"]::-webkit-slider-thumb {
     gap: var(--space-1);
 }
 
+.openrgb-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+}
+
+.openrgb-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.openrgb-description {
+    font-size: 13px;
+    color: var(--text-muted);
+}
+
+.openrgb-status {
+    font-size: 13px;
+    color: var(--text-muted);
+}
+
+.openrgb-status:empty {
+    display: none;
+}
+
+.openrgb-status.ok {
+    color: var(--green-text);
+}
+
+.openrgb-status.error {
+    color: var(--red-text);
+}
+
 .mode-dots span {
     width: 10px;
     height: 10px;

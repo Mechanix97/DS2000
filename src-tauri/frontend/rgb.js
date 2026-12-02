@@ -19,6 +19,8 @@ const PALETTE = [
 
 // The rainbow's dots on its mode button.
 const RAINBOW_DOTS = ['#FF0000', '#00FF00', '#0000FF'];
+// OpenRGB's: OpenRGB picks the colours, so the stored ones mean nothing in this mode.
+const OPENRGB_DOTS = ['#FF00FF', '#00FFFF', '#FFFF00'];
 
 const state = {
   mode: 'rainbow',
@@ -37,6 +39,9 @@ const speedSlider = document.getElementById('speed-slider');
 const speedValue = document.getElementById('speed-value');
 const speedRow = document.getElementById('speed-row');
 const ledGrid = document.getElementById('led-grid');
+const openRgbCard = document.getElementById('openrgb-card');
+const openRgbSetup = document.getElementById('openrgb-setup');
+const openRgbStatus = document.getElementById('openrgb-status');
 const ledCards = [...document.querySelectorAll('.led-card')].map(card => ({
   led: card.dataset.led,
   swatches: card.querySelector('.swatches'),
@@ -75,6 +80,7 @@ function render() {
       rainbow: RAINBOW_DOTS,
       fixed: [rgbToHex(state.led1), rgbToHex(state.led1), rgbToHex(state.led1)],
       breathing: [rgbToHex(state.led1), null, rgbToHex(state.led1)],
+      openrgb: OPENRGB_DOTS,
     }[button.dataset.mode];
     dots.forEach((dot, index) => {
       if (colors[index]) {
@@ -87,8 +93,9 @@ function render() {
 
   // Each control is hidden where the mode ignores it: showing a control the device ignores invites
   // the conclusion that it is broken.
-  speedRow.hidden = state.mode === 'fixed';
-  ledGrid.hidden = state.mode === 'rainbow';
+  speedRow.hidden = state.mode === 'fixed' || state.mode === 'openrgb';
+  ledGrid.hidden = state.mode === 'rainbow' || state.mode === 'openrgb';
+  openRgbCard.hidden = state.mode !== 'openrgb';
 
   brightnessSlider.value = state.brightness;
   speedSlider.value = state.speed;
@@ -99,8 +106,10 @@ function render() {
   preview.style.setProperty('--glow', String(0.2 + 0.8 * (state.brightness / 255)));
   preview.style.setProperty('--period', `${previewPeriod(state.speed).toFixed(2)}s`);
   for (const led of ['led1', 'led2']) {
-    // The rainbow animates the hue from red, so its starting colour is fixed.
-    previewLeds[led].style.setProperty('--led', state.mode === 'rainbow' ? '#FF0000' : rgbToHex(state[led]));
+    // The rainbow animates the hue from red, so its starting colour is fixed. OpenRGB's colours are
+    // not known here, so the preview shows white rather than a colour that is not on the device.
+    const previewColor = { rainbow: '#FF0000', openrgb: '#FFFFFF' }[state.mode] ?? rgbToHex(state[led]);
+    previewLeds[led].style.setProperty('--led', previewColor);
   }
 
   ledCards.forEach(card => {
@@ -269,6 +278,32 @@ ledCards.forEach(card => {
 });
 
 // It is placed once, against the swatch, so scrolling the tab away from the swatch closes it.
+// What the last "Add to OpenRGB" said, by result name, so it can be said again in another language.
+let openRgbResult = null;
+const OPENRGB_RESULT_CLASS = {
+  added: 'ok', alreadySet: 'ok', openRgbRunning: 'error', notInstalled: 'error', failed: 'error',
+};
+
+function renderOpenRgbResult() {
+  openRgbStatus.textContent = openRgbResult ? t(`rgb.openrgb.result.${openRgbResult}`) : '';
+  openRgbStatus.className = `openrgb-status ${OPENRGB_RESULT_CLASS[openRgbResult] ?? ''}`;
+}
+
+openRgbSetup.addEventListener('click', async () => {
+  openRgbSetup.disabled = true;
+  try {
+    openRgbResult = await invoke('openrgb_setup');
+  } catch (error) {
+    console.error('Could not add the DS2000 to OpenRGB:', error);
+    openRgbResult = 'failed';
+  } finally {
+    openRgbSetup.disabled = false;
+  }
+  renderOpenRgbResult();
+});
+
+onLanguageChange(renderOpenRgbResult);
+
 document.querySelector('#rgb .tab-body').addEventListener('scroll', () => {
   if (picker) closePicker();
 });
