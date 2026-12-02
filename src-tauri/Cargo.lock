@@ -593,6 +593,7 @@ dependencies = [
  "config",
  "discord",
  "minisign-verify",
+ "openrgb",
  "reqwest 0.11.27",
  "serde",
  "serde_json",
@@ -2842,6 +2843,19 @@ dependencies = [
  "is-wsl",
  "libc",
  "pathdiff",
+]
+
+[[package]]
+name = "openrgb"
+version = "0.1.0"
+dependencies = [
+ "common",
+ "directories",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.12",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

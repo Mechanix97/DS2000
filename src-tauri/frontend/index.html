@@ -190,7 +190,23 @@
                             <span class="mode-dots" aria-hidden="true"><span></span><span></span><span></span></span>
                             <span data-i18n="rgb.modeBreathing">Breathing</span>
                         </button>
+                        <button class="mode-button" type="button" data-mode="openrgb" aria-pressed="false">
+                            <span class="mode-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+                            <span data-i18n="rgb.modeOpenRgb">OpenRGB</span>
+                        </button>
                     </div>
+
+                    <!-- Only in the OpenRGB mode: adds the device to OpenRGB, which cannot find it alone. -->
+                    <section class="card openrgb-card" id="openrgb-card" hidden>
+                        <div class="openrgb-row">
+                            <div class="openrgb-text">
+                                <h2 class="card-title" data-i18n="rgb.openrgb.title">OpenRGB</h2>
+                                <p class="openrgb-description" data-i18n="rgb.openrgb.description">OpenRGB picks the LEDs' colours. They still light only while you are muted or deafened.</p>
+                                <span class="openrgb-status" id="openrgb-status" aria-live="polite"></span>
+                            </div>
+                            <button class="secondary-button" id="openrgb-setup" type="button" data-i18n="rgb.openrgb.add">Add to OpenRGB</button>
+                        </div>
+                    </section>
 
                     <div class="range-row">
                         <label class="range-field">
@@ -198,7 +214,7 @@
                             <input type="range" id="brightness-slider" min="0" max="255" value="128">
                             <span class="range-value" id="brightness-value"></span>
                         </label>
-                        <!-- Only the animated modes read it, so it is hidden for Fixed. -->
+                        <!-- Only the animated modes read it, so it is hidden for Fixed and OpenRGB. -->
                         <label class="range-field" id="speed-row">
                             <span class="range-label" data-i18n="rgb.speed">Speed</span>
                             <input type="range" id="speed-slider" min="0" max="255" value="128">
@@ -206,7 +222,7 @@
                         </label>
                     </div>
 
-                    <!-- Rainbow picks its own colours, so the pickers are hidden for it. -->
+                    <!-- Rainbow and OpenRGB pick their own colours, so the pickers are hidden for them. -->
                     <div class="led-grid" id="led-grid">
                         <section class="card led-card" data-led="led1">
                             <h2 class="card-title" data-i18n="rgb.led1">LED 1</h2>
