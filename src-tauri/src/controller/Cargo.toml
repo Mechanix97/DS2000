@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 serial.workspace = true
+openrgb.workspace = true
 config.workspace = true
 discord.workspace = true
 common.workspace = true

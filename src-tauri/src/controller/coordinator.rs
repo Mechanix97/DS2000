@@ -13,11 +13,13 @@ use crate::controller::Controller;
 use crate::notifications::{DesktopNotifier, NoticeTracker, SystemNotifier};
 
 use common::keyboard;
+use common::rgb_update::{LedRgb, RGBMode};
 
 use discord::discord_state::{DiscordVoiceSettings, DiscordWorkerEvent};
 use discord::ipc::DiscordUser;
 use discord::voice_channel::Rejoin;
 use discord::voice_devices::{DeviceKind, next_device};
+use openrgb::receiver::{Colours, Receiver};
 use serial::messages::button::Button;
 use serial::serial_message::{PROTOCOL_VERSION, SerialMessage};
 use serial::serial_state::{DeviceStatus, SerialWorkerEvent};
@@ -25,7 +27,7 @@ use serial::serial_state::{DeviceStatus, SerialWorkerEvent};
 use serde::Serialize;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, mpsc, watch};
 use tokio::time::Instant;
 use tracing::{debug, info, warn};
 
@@ -154,6 +156,77 @@ struct UiState {
 /// visible again, since nothing was emitted while it was hidden.
 pub type UiRefreshHandle = mpsc::UnboundedSender<()>;
 
+/// Tells the coordinator the lighting configuration changed, so it sends it to the device and
+/// starts or stops listening for OpenRGB.
+///
+/// A newtype because Tauri keys managed state by type, and [`UiRefreshHandle`] is also an
+/// `UnboundedSender<()>`.
+#[derive(Clone)]
+pub struct RgbChangedHandle(pub mpsc::UnboundedSender<()>);
+
+impl RgbChangedHandle {
+    pub fn notify(&self) {
+        // Only fails once the coordinator is gone, during shutdown, when there is nothing to light.
+        let _ = self.0.send(());
+    }
+}
+
+/// The OpenRGB side of the lighting: the receiver while the OpenRGB mode is on, and the colours it
+/// last heard.
+///
+/// Red until OpenRGB sends anything, the RGB tab's default colour, so mute and deafen still show
+/// while OpenRGB is closed.
+struct OpenRgbLink {
+    sender: watch::Sender<Colours>,
+    colours: watch::Receiver<Colours>,
+    receiver: Option<Receiver>,
+    /// Whether the last attempt to take the port failed, so the warning is not repeated for every
+    /// configuration change.
+    bind_failed: bool,
+}
+
+impl OpenRgbLink {
+    fn new() -> Self {
+        let red = LedRgb {
+            red: 255,
+            green: 0,
+            blue: 0,
+        };
+        let (sender, colours) = watch::channel([red, red]);
+        Self {
+            sender,
+            colours,
+            receiver: None,
+            bind_failed: false,
+        }
+    }
+
+    /// Listens for OpenRGB while `wanted`, and frees the port otherwise.
+    async fn listen(&mut self, wanted: bool) {
+        if !wanted {
+            if self.receiver.take().is_some() {
+                info!("OpenRGB mode off, no longer listening for OpenRGB");
+            }
+            self.bind_failed = false;
+            return;
+        }
+        if self.receiver.is_some() {
+            return;
+        }
+        match Receiver::start(self.sender.clone()).await {
+            Ok(receiver) => {
+                self.receiver = Some(receiver);
+                self.bind_failed = false;
+            }
+            Err(err) if !self.bind_failed => {
+                warn!("Could not listen for OpenRGB, is another E1.31 receiver running? {err}");
+                self.bind_failed = true;
+            }
+            Err(_) => {}
+        }
+    }
+}
+
 pub struct Coordinator {
     app: AppHandle,
     controller: Arc<Mutex<Controller>>,
@@ -166,6 +239,7 @@ pub struct Coordinator {
     /// What is worth a desktop notification, shown while the window is not on screen.
     notices: NoticeTracker,
     notifier: Box<dyn DesktopNotifier>,
+    openrgb: OpenRgbLink,
 }
 
 impl Coordinator {
@@ -177,6 +251,7 @@ impl Coordinator {
             ui: UiState::default(),
             voice_settings: DiscordVoiceSettings::default(),
             notices: NoticeTracker::default(),
+            openrgb: OpenRgbLink::new(),
         }
     }
 
@@ -186,6 +261,7 @@ impl Coordinator {
         mut discord_events: mpsc::UnboundedReceiver<DiscordWorkerEvent>,
         mut serial_events: mpsc::UnboundedReceiver<SerialWorkerEvent>,
         mut ui_refresh: mpsc::UnboundedReceiver<()>,
+        mut rgb_changed: mpsc::UnboundedReceiver<()>,
     ) {
         debug!("Coordinator started");
 
@@ -199,6 +275,9 @@ impl Coordinator {
             .await;
         self.ui.voice_settings = self.voice_settings.into();
         self.refresh_ui();
+        // Starts listening for OpenRGB if that is the stored mode. Nothing is attached yet; the
+        // configuration goes out again when the device connects.
+        self.push_rgb_config().await;
 
         loop {
             let next_notice = self.notices.next_due();
@@ -215,6 +294,12 @@ impl Coordinator {
                     Some(()) => self.refresh_ui(),
                     None => break,
                 },
+                request = rgb_changed.recv() => match request {
+                    Some(()) => self.push_rgb_config().await,
+                    None => break,
+                },
+                // The sender lives in `self.openrgb`, so this never reports a closed channel.
+                Ok(()) = self.openrgb.colours.changed() => self.push_rgb_config().await,
                 () = tokio::time::sleep_until(next_notice.unwrap_or_else(Instant::now)),
                     if next_notice.is_some() => self.show_due_notices().await,
             }
@@ -451,9 +536,17 @@ impl Coordinator {
         }
     }
 
+    /// Sends the stored lighting configuration, in OpenRGB's latest colours in the OpenRGB mode,
+    /// and listens for OpenRGB only while that mode is on.
     async fn push_rgb_config(&mut self) {
         let mut controller = self.controller.lock().await;
-        let config = controller.config.rgb_config().await;
+        let stored = controller.config.rgb_config().await;
+
+        self.openrgb
+            .listen(stored.rgb_mode == RGBMode::OpenRgb)
+            .await;
+        let config = stored.with_openrgb_colours(*self.openrgb.colours.borrow_and_update());
+
         if let Err(err) = controller.serial_worker.set_rgb_config(&config).await {
             warn!("Could not send the lighting configuration to the device: {err}");
         }

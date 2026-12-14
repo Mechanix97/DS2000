@@ -10,7 +10,7 @@ RPC and drives the device over a serial protocol.
 
 **Core features:**
 - Discord voice control (mute, deafen, leave the voice channel) from the device keys and the UI
-- Device LEDs follow the Discord voice state; RGB modes rainbow, fixed and breathing
+- Device LEDs follow the Discord voice state; RGB modes rainbow, fixed, breathing and OpenRGB
 - Tray app: closing the window hides it; start with Windows and start minimised are options
 - Single instance; English and Spanish UI
 - Bring-your-own Discord application: the user registers one and enters its credentials
@@ -52,6 +52,10 @@ src-tauri/src/
 │   │   ├── voice_devices.rs     # Discord's input/output devices; which one Shift + key goes to
 │   │   ├── voice_channel.rs     # Channel the user is in / left; what Shift + disconnect rejoins
 │   │   └── credentials.rs       # Client id / secret / tokens passed in by the controller
+│   ├── openrgb/                 # crate `openrgb`
+│   │   ├── e131.rs              # E1.31 (sACN) data packet parser
+│   │   ├── receiver.rs          # UDP 127.0.0.1:5568 listener, OpenRGB's colours on a watch
+│   │   └── setup.rs             # Adds the DS2000 to OpenRGB's OpenRGB.json
 │   └── serial/                  # crate `serial`
 │       ├── serial_worker.rs     # Public handle
 │       ├── serial_state.rs      # Actor: discovery, connection, DeviceStatus events
@@ -108,7 +112,8 @@ src-tauri/frontend/
 
 **Commands** (`controller/commands.rs`, registered in `main.rs`): `app_version`, `open_logs_folder`,
 `controller_start`,
-`ds_set_voice_settings_command`, `rgb_config`, `serial_set_rgb`, `discord_credentials_status`,
+`ds_set_voice_settings_command`, `rgb_config`, `serial_set_rgb`, `openrgb_setup`,
+`discord_credentials_status`,
 `discord_set_credentials`, `discord_clear_credentials`, `startup_preferences`,
 `set_startup_preferences`, `desktop_notifications`, `set_desktop_notifications`, `ui_language`,
 `set_ui_language`, `voice_device_choices`, `set_voice_device_choices`, `release_notes_unseen`,
@@ -172,6 +177,26 @@ others), in memory only and across reconnections. Rejoining is `SELECT_VOICE_CHA
 actor also subscribes to `VOICE_CONNECTION_STATUS`: on `DISCONNECTED` it asks
 `GET_SELECTED_VOICE_CHANNEL` where the user is. Shift + disconnect asks the same before refusing
 with "already in a channel", so a missed event costs only the window's start time.
+
+### OpenRGB
+
+The OpenRGB mode (`RGBMode::OpenRgb`) keeps the LEDs' behaviour, lit only for mute and deafen, but
+OpenRGB picks their colours. It needs no firmware support: the coordinator sends it as `Fixed` in
+OpenRGB's latest colours (`RGBConfig::with_openrgb_colours`), red until OpenRGB sends any, and
+the serial encoder refuses `OpenRgb` itself. OpenRGB sees the DS2000 as an **E1.31 device**: two
+LEDs (mute, then deafen), unicast to `127.0.0.1`, universe 1 from channel 1, keepalive 1 s.
+`openrgb::receiver` listens on UDP `127.0.0.1:5568` only while that mode is selected (the
+coordinator starts and drops it in `push_rgb_config`) and publishes the colours on a `watch`
+channel; every change makes the coordinator resend the RGB frame. `serial_set_rgb` only stores
+the configuration and signals `RgbChangedHandle`: the coordinator is the one that has OpenRGB's
+colours.
+
+OpenRGB cannot discover E1.31 devices, so the RGB tab's **Add to OpenRGB** button
+(`openrgb_setup`) writes the entry into `%APPDATA%\OpenRGB\OpenRGB.json` (`E131Devices.devices`,
+read by OpenRGB's `E131ControllerDetect.cpp`), turns the E1.31 detector back on if it was off,
+and backs the file up as `OpenRGB.json.ds2000-backup`. That file is not a public interface: the
+writer only adds or corrects the entry named `DS2000`, keeps every other key, and refuses while
+`OpenRGB.exe` runs, because OpenRGB writes its settings back on exit.
 
 ### Configuration and secrets
 

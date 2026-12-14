@@ -22,6 +22,7 @@
     "modeRainbow": "Rainbow",
     "modeFixed": "Fixed",
     "modeBreathing": "Breathing",
+    "modeOpenRgb": "OpenRGB",
     "brightness": "Brightness",
     "speed": "Speed",
     "led1": "LED 1",
@@ -51,7 +52,19 @@
     },
     "openPicker": "Pick any colour for {led}",
     "picker": "Colour picker for {led}",
-    "wheel": "Hue and saturation for {led}"
+    "wheel": "Hue and saturation for {led}",
+    "openrgb": {
+      "title": "OpenRGB",
+      "description": "OpenRGB picks the LEDs' colours. They still light only while you are muted or deafened.",
+      "add": "Add to OpenRGB",
+      "result": {
+        "added": "Added. Open OpenRGB and the DS2000 appears among its devices.",
+        "alreadySet": "OpenRGB already has the DS2000. Open OpenRGB to control it.",
+        "openRgbRunning": "Close OpenRGB (also from the tray) and try again.",
+        "notInstalled": "OpenRGB was not found. Install it and open it once, then try again.",
+        "failed": "Could not change OpenRGB's settings. The logs say why."
+      }
+    }
   },
   "discord": {
     "heading": "Discord",

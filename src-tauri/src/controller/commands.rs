@@ -1,10 +1,11 @@
 use crate::controller::Controller;
-use crate::coordinator::UiRefreshHandle;
+use crate::coordinator::{RgbChangedHandle, UiRefreshHandle};
 use crate::tray::{TRAY_ID, tray_menu};
 use common::rgb_update::{LedRgb, RGBConfig, RGBMode};
 use config::config::{ChosenDevice, UnseenReleaseNotes, log_dir};
 use config::language::Language;
 use discord::voice_devices::{AudioDevice, DeviceKind};
+use openrgb::setup::{SetupError, SetupOutcome};
 
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -456,6 +457,7 @@ impl From<RGBConfig> for RgbSettings {
             RGBMode::Rainbow => (RgbModeName::Rainbow, None),
             RGBMode::Fixed { led1, led2 } => (RgbModeName::Fixed, Some((led1, led2))),
             RGBMode::Breathing { led1, led2 } => (RgbModeName::Breathing, Some((led1, led2))),
+            RGBMode::OpenRgb => (RgbModeName::OpenRgb, None),
         };
         Self {
             mode,
@@ -473,6 +475,9 @@ pub enum RgbModeName {
     Rainbow,
     Fixed,
     Breathing,
+    /// OpenRGB picks the colours; the LEDs still light only for mute and deafen.
+    #[serde(rename = "openrgb")]
+    OpenRgb,
 }
 
 impl From<RgbRequest> for RGBConfig {
@@ -492,6 +497,7 @@ impl From<RgbRequest> for RGBConfig {
                 RgbModeName::Rainbow => RGBMode::Rainbow,
                 RgbModeName::Fixed => RGBMode::Fixed { led1, led2 },
                 RgbModeName::Breathing => RGBMode::Breathing { led1, led2 },
+                RgbModeName::OpenRgb => RGBMode::OpenRgb,
             },
         }
     }
@@ -505,23 +511,61 @@ pub async fn rgb_config(
     Ok(controller.lock().await.config.rgb_config().await.into())
 }
 
+/// Stores the lighting configuration and has the coordinator send it.
+///
+/// The coordinator sends it rather than this command, because in the OpenRGB mode the frame also
+/// carries OpenRGB's latest colours, which only the coordinator has.
 #[tauri::command]
 pub async fn serial_set_rgb(
     request: RgbRequest,
     controller: State<'_, Arc<Mutex<Controller>>>,
+    rgb_changed: State<'_, RgbChangedHandle>,
 ) -> Result<(), String> {
     let update = RGBConfig::from(request);
-
-    let mut controller = controller.lock().await;
-    controller.config.update_rgb(&update).await;
-    controller
-        .serial_worker
-        .set_rgb_config(&update)
-        .await
-        .map_err(|err| err.to_string())?;
+    controller.lock().await.config.update_rgb(&update).await;
+    rgb_changed.notify();
 
     debug!("RGB update: {update:?}");
     Ok(())
+}
+
+/// What happened when the user asked to add the DS2000 to OpenRGB, as the RGB tab names it.
+#[derive(Serialize, Debug, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub enum OpenRgbSetupResult {
+    /// Added or corrected: it appears the next time OpenRGB starts.
+    Added,
+    /// Nothing to do, it was already there.
+    AlreadySet,
+    /// OpenRGB has to be closed first.
+    OpenRgbRunning,
+    NotInstalled,
+    /// Anything else; the log says what.
+    Failed,
+}
+
+impl From<Result<SetupOutcome, SetupError>> for OpenRgbSetupResult {
+    fn from(result: Result<SetupOutcome, SetupError>) -> Self {
+        match result {
+            Ok(SetupOutcome::Added | SetupOutcome::Updated) => Self::Added,
+            Ok(SetupOutcome::AlreadySet) => Self::AlreadySet,
+            Err(SetupError::OpenRgbRunning) => Self::OpenRgbRunning,
+            Err(SetupError::NotInstalled) => Self::NotInstalled,
+            Err(err) => {
+                warn!("Could not add the DS2000 to OpenRGB: {err}");
+                Self::Failed
+            }
+        }
+    }
+}
+
+/// Adds the DS2000 to OpenRGB's settings as an E1.31 device.
+#[tauri::command]
+pub async fn openrgb_setup() -> Result<OpenRgbSetupResult, String> {
+    let result = tokio::task::spawn_blocking(openrgb::setup::configure)
+        .await
+        .map_err(|err| format!("OpenRGB setup did not finish: {err}"))?;
+    Ok(result.into())
 }
 
 #[cfg(test)]
@@ -562,12 +606,16 @@ mod tests {
             RGBConfig::from(request("rainbow")).rgb_mode,
             RGBMode::Rainbow
         );
+        assert_eq!(
+            RGBConfig::from(request("openrgb")).rgb_mode,
+            RGBMode::OpenRgb
+        );
     }
 
     /// Speed reaches the device even in the mode that ignores it, so the byte keeps its offset.
     #[test]
     fn speed_survives_the_conversion_in_every_mode() {
-        for mode in ["rainbow", "fixed", "breathing"] {
+        for mode in ["rainbow", "fixed", "breathing", "openrgb"] {
             assert_eq!(RGBConfig::from(request(mode)).speed, 64, "mode {mode}");
         }
     }
@@ -594,6 +642,13 @@ mod tests {
     }
 
     #[test]
+    fn openrgb_settings_carry_no_colours_either() {
+        let settings = RgbSettings::from(RGBConfig::from(request("openrgb")));
+        assert_eq!(settings.mode, RgbModeName::OpenRgb);
+        assert_eq!((settings.led1, settings.led2), (None, None));
+    }
+
+    #[test]
     fn startup_preferences_travel_as_the_frontend_spells_them() {
         // The frontend sends these keys verbatim. Renaming a field without the serde attribute
         // would leave the checkboxes silently doing nothing rather than failing loudly.
@@ -615,5 +670,30 @@ mod tests {
         // which stopped being unknown the moment `Wave` was renamed to match what the UI and the
         // firmware had always called that effect.
         assert!(serde_json::from_str::<RgbRequest>(r#"{"mode":"strobe","brightness":1,"led1":{"red":0,"green":0,"blue":0},"led2":{"red":0,"green":0,"blue":0}}"#).is_err());
+    }
+
+    #[test]
+    fn the_setup_result_reaches_the_frontend_in_camel_case() {
+        let names: Vec<_> = [
+            Ok(SetupOutcome::Updated),
+            Ok(SetupOutcome::AlreadySet),
+            Err(SetupError::OpenRgbRunning),
+            Err(SetupError::NotInstalled),
+            Err(SetupError::UnexpectedFormat("x".into())),
+        ]
+        .into_iter()
+        .map(|result| serde_json::to_value(OpenRgbSetupResult::from(result)).expect("serialises"))
+        .collect();
+
+        assert_eq!(
+            names,
+            [
+                "added",
+                "alreadySet",
+                "openRgbRunning",
+                "notInstalled",
+                "failed"
+            ]
+        );
     }
 }

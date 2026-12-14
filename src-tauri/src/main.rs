@@ -4,7 +4,7 @@ use common::log_file::RotatingLogFile;
 use config::config::log_dir;
 use controller::commands;
 use controller::controller::Controller;
-use controller::coordinator::{Coordinator, UiRefreshHandle};
+use controller::coordinator::{Coordinator, RgbChangedHandle, UiRefreshHandle};
 use controller::firmware::{self, PendingFirmware};
 use controller::tray::{MENU_QUIT, MENU_SHOW, TRAY_ID, tray_menu};
 use controller::updater::{self, PendingUpdate};
@@ -101,6 +101,7 @@ async fn main() {
     }
 
     let (ui_refresh_tx, ui_refresh_rx) = mpsc::unbounded_channel();
+    let (rgb_changed_tx, rgb_changed_rx) = mpsc::unbounded_channel();
     // Signals that shutdown finished, replacing a thread that used to poll a flag ten times a
     // second for the whole life of the process.
     let (shutdown_tx, mut shutdown_rx) = mpsc::unbounded_channel::<()>();
@@ -134,6 +135,7 @@ async fn main() {
         .manage(PendingUpdate::default())
         .manage(PendingFirmware::default())
         .manage(ui_refresh_tx.clone())
+        .manage(RgbChangedHandle(rgb_changed_tx))
         .manage(ShutdownSignal(shutdown_tx))
         .invoke_handler(tauri::generate_handler![
             commands::app_version,
@@ -142,6 +144,7 @@ async fn main() {
             commands::ds_set_voice_settings_command,
             commands::rgb_config,
             commands::serial_set_rgb,
+            commands::openrgb_setup,
             commands::discord_credentials_status,
             commands::discord_set_credentials,
             commands::discord_clear_credentials,
@@ -217,6 +220,7 @@ async fn main() {
                 worker_events.discord,
                 worker_events.serial,
                 ui_refresh_rx,
+                rgb_changed_rx,
             ));
 
             // Exits once shutdown reports it is done, instead of polling for it.
