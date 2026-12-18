@@ -10,7 +10,7 @@ members = [
 resolver = "2"
 
 [package]
-version = "0.6.1"
+version = "0.7.0"
 edition = "2024"
 name = "DS2000"
 build = "build.rs"
