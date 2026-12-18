@@ -204,7 +204,9 @@ writer only adds or corrects the entry named `DS2000`, keeps every other key, an
   with Windows, start minimised, the version whose release notes were last seen, desktop
   notifications (on by default), the audio devices Shift + mute/deafen switch between (id and
   name, so an unplugged one can still be shown; empty means all of Discord's, and Settings keeps
-  at least one ticked). Unknown and missing fields fall back to defaults.
+  at least one ticked). Unknown and missing fields fall back to defaults. A file that does not
+  parse whole (a value from a newer version, e.g. an RGB mode added later) is copied to
+  `config.json.bak` and read value by value (`salvage_settings`): only what does not fit resets.
 - Keyring, service `DS2000`: `discord_client_secret`, `discord_access_token`,
   `discord_refresh_token`.
 - Redirect URI the user registers in Discord: `http://localhost/` (`DISCORD_REDIRECT_URI`).

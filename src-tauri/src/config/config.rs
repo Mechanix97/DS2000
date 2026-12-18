@@ -10,6 +10,7 @@ use common::rgb_update::RGBConfig;
 
 use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -142,9 +143,12 @@ impl Config {
 
     /// Loads settings from disk.
     ///
-    /// A missing, unreadable or malformed file is not fatal: the defaults are kept and the reason
-    /// is logged. Losing preferences is a far better outcome than refusing to start, which is
-    /// what the previous implementation did.
+    /// A missing, unreadable or malformed file is not fatal: the app starts anyway and the reason
+    /// is logged. A file this version cannot read whole, typically one written by a newer version
+    /// with a value this one does not know (an RGB mode added later), is backed up to
+    /// `config.json.bak` and read value by value: only what does not fit falls back to its
+    /// default. Before, one such value reset every setting, the Discord client id included, and
+    /// the next save wrote the defaults over the file.
     pub async fn load(&mut self) {
         let path = match config_file_path() {
             Ok(path) => path,
@@ -160,17 +164,49 @@ impl Config {
         }
         self.found_on_disk = true;
 
-        match read_settings(&path) {
-            Ok(settings) => {
-                *self.inner.lock().await = settings;
-                debug!("Configuration loaded from {}", path.display());
-            }
+        let raw = match std::fs::read_to_string(&path) {
+            Ok(raw) => raw,
             Err(err) => {
                 warn!(
                     "Could not read {}, continuing with defaults: {err}",
                     path.display()
                 );
+                return;
             }
+        };
+
+        let err = match serde_json::from_str::<Settings>(&raw) {
+            Ok(settings) => {
+                *self.inner.lock().await = settings;
+                debug!("Configuration loaded from {}", path.display());
+                return;
+            }
+            Err(err) => err,
+        };
+
+        // The next save replaces the file, so keep what the user had before anything is lost.
+        let backup = path.with_extension("json.bak");
+        match std::fs::copy(&path, &backup) {
+            Ok(_) => info!("Backed up the configuration to {}", backup.display()),
+            Err(backup_err) => warn!(
+                "Could not back up the configuration to {}: {backup_err}",
+                backup.display()
+            ),
+        }
+
+        match salvage_settings(&raw) {
+            Some((settings, dropped)) => {
+                warn!(
+                    "Could not read every setting in {} ({err}); kept the rest, using defaults for: {}",
+                    path.display(),
+                    dropped.join(", ")
+                );
+                *self.inner.lock().await = settings;
+            }
+            None => warn!(
+                "Could not read {}, continuing with defaults: {err}",
+                path.display()
+            ),
         }
     }
 
@@ -402,9 +438,56 @@ fn config_file_path() -> Result<PathBuf, ConfigError> {
     Ok(base_dirs.config_dir().join(CONFIG_DIR).join(CONFIG_FILE))
 }
 
-fn read_settings(path: &PathBuf) -> Result<Settings, ConfigError> {
-    let raw = std::fs::read_to_string(path)?;
-    Ok(serde_json::from_str(&raw)?)
+/// Reads as much of a configuration as fits [`Settings`], for a file that does not parse whole.
+///
+/// Starts from the defaults and copies the stored values in one at a time, keeping each only if
+/// the settings still parse with it. An object whose value as a whole does not fit, such as
+/// `rgb_config` holding a mode this version does not know, is gone through field by field, so its
+/// brightness and speed survive. Returns the settings and the JSON pointers of the values left at
+/// their default, or `None` when the file is not a JSON object at all.
+fn salvage_settings(raw: &str) -> Option<(Settings, Vec<String>)> {
+    let stored: Value = serde_json::from_str(raw).ok()?;
+    if !stored.is_object() {
+        return None;
+    }
+    let mut merged = serde_json::to_value(Settings::default()).ok()?;
+    let mut dropped = Vec::new();
+    merge_fitting(&mut merged, "", &stored, &mut dropped);
+    let settings = serde_json::from_value(merged).ok()?;
+    Some((settings, dropped))
+}
+
+/// Copies the fields of `stored` into the object at `pointer` in `merged`, each one only if
+/// `merged` still parses as [`Settings`] with it. See [`salvage_settings`].
+fn merge_fitting(merged: &mut Value, pointer: &str, stored: &Value, dropped: &mut Vec<String>) {
+    let Value::Object(fields) = stored else {
+        return;
+    };
+    for (key, value) in fields {
+        let field_pointer = format!("{pointer}/{}", key.replace('~', "~0").replace('/', "~1"));
+        let Some(parent) = merged.pointer_mut(pointer).and_then(Value::as_object_mut) else {
+            return;
+        };
+        let previous = parent.insert(key.clone(), value.clone());
+
+        if serde_json::from_value::<Settings>(merged.clone()).is_ok() {
+            continue;
+        }
+
+        // Put the default back before trying anything else.
+        if let Some(parent) = merged.pointer_mut(pointer).and_then(Value::as_object_mut) {
+            match previous.clone() {
+                Some(previous) => parent.insert(key.clone(), previous),
+                None => parent.remove(key),
+            };
+        }
+        match previous {
+            Some(Value::Object(_)) if value.is_object() => {
+                merge_fitting(merged, &field_pointer, value, dropped);
+            }
+            _ => dropped.push(field_pointer),
+        }
+    }
 }
 
 fn save_settings(settings: &Settings) -> Result<(), ConfigError> {
@@ -420,6 +503,7 @@ fn save_settings(settings: &Settings) -> Result<(), ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use common::rgb_update::{LedRgb, RGBMode};
 
     #[test]
     fn defaults_have_no_discord_application_configured() {
@@ -466,6 +550,78 @@ mod tests {
         // A config from before notifications existed gets them on.
         assert!(parsed.desktop_notifications);
         assert_eq!(parsed.voice_device_cycle, VoiceDeviceCycle::default());
+    }
+
+    #[test]
+    fn a_value_from_a_newer_version_only_resets_itself() {
+        // What 0.6.1 found after the OpenRGB build had run: a mode it does not know. Before, the
+        // whole file fell back to defaults and the Discord client id was lost.
+        let raw = r#"{
+            "discord_client_id": "713524519830028368",
+            "last_used_port": "COM4",
+            "rgb_config": { "brightness": 40, "speed": 200, "rgb_mode": "FromTheFuture" },
+            "language": "es",
+            "start_with_windows": true
+        }"#;
+        assert!(serde_json::from_str::<Settings>(raw).is_err());
+
+        let (settings, dropped) = salvage_settings(raw).expect("salvages the rest");
+
+        assert_eq!(
+            settings.discord_client_id.as_deref(),
+            Some("713524519830028368")
+        );
+        assert_eq!(settings.last_used_port.as_deref(), Some("COM4"));
+        assert_eq!(settings.language.as_deref(), Some("es"));
+        assert!(settings.start_with_windows);
+        assert_eq!(settings.rgb_config.brightness, 40);
+        assert_eq!(settings.rgb_config.speed, 200);
+        assert_eq!(settings.rgb_config.rgb_mode, RGBMode::Rainbow);
+        assert_eq!(dropped, ["/rgb_config/rgb_mode"]);
+    }
+
+    #[test]
+    fn a_mode_with_colours_is_kept_whole_and_wrong_types_are_dropped() {
+        let raw = r#"{
+            "discord_client_id": "1",
+            "start_minimized": "yes",
+            "rgb_config": {
+                "brightness": 255, "speed": 128,
+                "rgb_mode": { "Fixed": {
+                    "led1": { "red": 1, "green": 2, "blue": 3 },
+                    "led2": { "red": 4, "green": 5, "blue": 6 }
+                } }
+            },
+            "voice_device_cycle": { "input": 7, "output": [] }
+        }"#;
+
+        let (settings, dropped) = salvage_settings(raw).expect("salvages the rest");
+
+        assert_eq!(settings.discord_client_id.as_deref(), Some("1"));
+        assert!(!settings.start_minimized);
+        assert_eq!(
+            settings.rgb_config.rgb_mode,
+            RGBMode::Fixed {
+                led1: LedRgb {
+                    red: 1,
+                    green: 2,
+                    blue: 3
+                },
+                led2: LedRgb {
+                    red: 4,
+                    green: 5,
+                    blue: 6
+                },
+            }
+        );
+        assert_eq!(dropped, ["/start_minimized", "/voice_device_cycle/input"]);
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_json_object_is_not_salvaged() {
+        assert!(salvage_settings("{ not json").is_none());
+        assert!(salvage_settings("[1, 2]").is_none());
+        assert!(salvage_settings("null").is_none());
     }
 
     #[test]

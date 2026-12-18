@@ -15,6 +15,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   are muted or deafened. **Add to OpenRGB** in the RGB tab adds the DS2000 to OpenRGB's devices;
   close OpenRGB before pressing it.
 
+### Fixed
+
+- A setting the app does not recognise, such as a lighting mode saved by a newer version, no
+  longer resets all your settings and the Discord Client ID. Only that setting goes back to its
+  default, and the previous file is kept as `config.json.bak`.
+
 ## [0.6.1] - 2026-11-01
 
 Serial protocol 1: pairs with DS2000-Firmware 0.2.1.
